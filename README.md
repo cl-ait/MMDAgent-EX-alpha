@@ -1,62 +1,124 @@
-# MMDAgent-EX
+# MMDAgent-EX-alpha：ユキの対話システム用の MMDAgent-EX
 
-[![en](https://img.shields.io/badge/lang-en-red.svg)](README.md)
-[![ja](https://img.shields.io/badge/lang-ja-blue.svg)](README.ja.md)
-[![DOI](https://zenodo.org/badge/691418774.svg)](https://zenodo.org/doi/10.5281/zenodo.10427368)
+[MMDAgent-EX](https://github.com/mmdagent-ex/MMDAgent-EX)（CG キャラクターを使った音声対話システムのプラットフォーム）に、[remdis-alpha](https://github.com/cl-ait/remdis-alpha)（ユキの傾聴・自己開示の対話システム）から 48kHz の音声を受け取って再生するための変更を加えたものです。
+
+この README は、新しい Mac でこのリポジトリをビルドするための手順です。ビルドしたら、[remdis-alpha の README](https://github.com/cl-ait/remdis-alpha) の「6. MMDAgent-EX で CG のユキを出す」に戻って、CG のユキを表示します。
+
+> 2026-12-27 に、Remdis が入っていない Mac（M1、macOS 27.3.1）でこの手順を実行し、remdis-alpha と連携した音声対話まで動くことを確かめました。
+
+## 0. 必要なもの
+
+- **Apple Silicon（M1 以降）の Mac、macOS 15 Sequoia 以降。** 古い macOS だと、Homebrew がライブラリを1つずつソースからビルドするので、何時間もかかり、途中で失敗しやすくなります
+- **Xcode Command Line Tools と Homebrew。** remdis-alpha の README の「1. 基本のツールを入れる」で入れたもので構いません
+- **空き容量 3GB 以上**（ソースとビルド、ビルドに使うライブラリ）
+
+## 1. ビルドに使うライブラリを入れる
+
+```bash
+brew install git-lfs cmake glew libjpeg jpeg-turbo re2 minizip libsndfile libsamplerate sox rabbitmq-c libomp librdkafka pcre2 openssl@3
+brew link --force libomp
+git lfs install
+```
+
+5分ほどかかります。git-lfs は、大きなファイルを Git で扱う仕組みです。このリポジトリの一部（Open JTalk の辞書など）がこれで管理されています。
+
+MMDAgent-EX の公式の一覧には `poco` も入っていますが、**brew の poco は入れないでください。** brew の poco は新しすぎて（1.14 以降）、MMDAgent-EX のビルドが失敗します。代わりに、次の手順で古い版（1.12.4）を自分でビルドして入れます。
+
+> **OpenSSL 3 を使う理由：** brew は sox などの依存として OpenSSL 4 も入れます。ところが Poco 1.12.4 は OpenSSL 3 までにしか対応していないので、OpenSSL 4 でビルドすると `X509Certificate.cpp` でエラーになります。そこで、下の 2・3 では **OpenSSL 3 を使うよう明示して**ビルドします（`OSSL=...` の行と、`-DOPENSSL_ROOT_DIR`・`-DCMAKE_C_FLAGS`・`-DCMAKE_CXX_FLAGS` の3つ）。ライブラリだけでなくヘッダーも OpenSSL 3 にするため、3つとも必要です。
+
+## 2. Poco 1.12.4 をビルドして入れる
+
+Poco は、MMDAgent-EX が RabbitMQ との通信などに使う C++ のライブラリです。ビルドに2分ほどかかります。
+
+```bash
+cd ~/work
+curl -L --retry 5 -o poco-1.12.4.tar.gz https://github.com/pocoproject/poco/archive/refs/tags/poco-1.12.4-release.tar.gz
+tar xzf poco-1.12.4.tar.gz
+cd poco-poco-1.12.4-release
+mkdir -p cmake-build && cd cmake-build
+OSSL="$(brew --prefix openssl@3)"
+cmake .. -DPOCO_UNBUNDLED=ON -DOPENSSL_ROOT_DIR="$OSSL" -DCMAKE_C_FLAGS="-I$OSSL/include" -DCMAKE_CXX_FLAGS="-I$OSSL/include"
+make -s -j
+sudo make install      # /usr/local に入れる。Mac のログインパスワードを聞かれる
+```
+
+`ls /usr/local/lib | grep Poco` で `libPocoFoundation.94.dylib` などが出れば OK です。
+
+## 3. MMDAgent-EX をビルドする
+
+```bash
+cd ~/work
+git clone https://github.com/cl-ait/MMDAgent-EX-alpha.git MMDAgent-EX
+cd MMDAgent-EX
+git lfs pull        # Git LFS で管理しているファイル（Open JTalk の辞書など）の中身を取ってくる
+OSSL="$(brew --prefix openssl@3)"
+cmake -S. -Bbuild -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$OSSL" -DCMAKE_C_FLAGS="-I$OSSL/include" -DCMAKE_CXX_FLAGS="-I$OSSL/include"
+cmake --build build -j
+```
+
+1分ほどで終わります。`~/work/MMDAgent-EX/Release/MMDAgent-EX` と `Release/Plugins/` の下の `.so` ファイルができていれば成功です。
+
+- `git lfs pull` でエラーが出ても、remdis-alpha で使うぶんには困りません（Open JTalk の辞書は MMDAgent-EX に内蔵の音声合成用で、remdis-alpha ではユキの声を remdis-alpha 側で作るため）
+- ビルド中に `ld: warning: search path ... not found` という警告が出ることがありますが、無視して構いません
+
+ビルドできたら、[remdis-alpha の README](https://github.com/cl-ait/remdis-alpha) の「6. MMDAgent-EX で CG のユキを出す」に戻ってください。
+
+## 4. 48kHz と 16kHz の切り替え
+
+remdis-alpha の音声合成（Irodori-TTS）は 48kHz の音声を送ります。そのため、このリポジトリの `Release/AppData/Julius/jconf_phone.txt` の最後に `-48` を足してあります（48kHz で再生し、口の動きを決める音声認識には 16kHz に下げて渡す）。
+
+remdis-alpha の元の Remdis の構成（`tts.py`、16kHz）を使うときは、この `-48` の行を消してください。消さないと声が3倍速になります。48kHz に戻すときは、行を戻します。
+
+## 5. うまくいかないとき
+
+| 症状 | 原因と対処 |
+|---|---|
+| `brew install` が「Building from source」で長い時間止まる | macOS が古い。macOS 15 以降にする |
+| MMDAgent-EX のビルドで `Utf8Proc` などのエラー | brew の poco が入っている。`brew uninstall poco` をしてから 2 をやり直す |
+| Poco のビルドで `X509Certificate.cpp` の `_X509_NAME_oneline_utf8` などのエラー | OpenSSL 4 を使ってしまっている。`cmake-build` を消して、2 の `OSSL=...` を含む手順どおりにやり直す |
+| MMDAgent-EX のビルドで libomp のエラー | `brew link --force libomp` |
+| 起動時に `objc[...]: Class GLFW... is implemented in both` が大量に出る | 無視してよい警告 |
+| 声が3倍速・低すぎる | 音声合成の周波数と `jconf_phone.txt` の `-48` が合っていない。Irodori（48kHz）なら `-48` あり、`tts.py`（16kHz）なら `-48` なし |
+
 ---
 
-![banner](CG-CAs.png)
+## ライセンスと著作権
 
-[![Demo movie](http://img.youtube.com/vi/iu2gU2uHAcc/0.jpg)](https://www.youtube.com/watch?v=iu2gU2uHAcc)
----
+このリポジトリは、[MMDAgent-EX](https://github.com/mmdagent-ex/MMDAgent-EX)（Apache License 2.0）を改変したものです。改変した部分も含めて、[Apache License 2.0](LICENSE) で公開します。
 
-## What is this?
+```
+Original work: MMDAgent-EX (https://github.com/mmdagent-ex/MMDAgent-EX)
+Copyright 2022-2023 Nagoya Institute of Technology
 
-MMDAgent-EX is an open-source platform for voice dialogue systems and avatar communication. It is a standalone system that combines the display and control of CG characters with speech and language processing, allowing you to create various voice dialogue systems. By adding various modules, you can build diverse multimodal dialogue systems. Additionally, it supports features such as lip-synced speech playback and motion playback/control from external software, making it possible to operate as a human-agent frontend for a dialogue system.
+Modifications Copyright 2026 MMD-Lucky
 
-MMDAgent was developed at Nagoya Institute of Technology since 2011 as an open-source toolkit for research and development in voice interaction.  Besides the its original version, it has been internally developed continuously for research purposes: support various formats, network capabilities, UI improvements, external control functions, and more.  Since December 2020, its research and development have been progressing in the "Avatar Symbiosis Society" JST moonshot program, as the platform for CG avatar communication. Here, we release some of the research and development results as open source.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
 
-MMDAgent-EX has its own OpenGL-based rendering engine compatible with MMD (MikuMikuDance), and can create interactive characters using 3D models and motion data in MMD format. It also includes speech recognition and synthesis engines developed at Nagoya Institute of Technology, such as Julius and Open JTalk, as well as an embedded FST-based state-transition primitive dialogue scripting feature, allowing you to build voice dialogue systems independently. Aside from the internal engines, it can be easily connected to other scripts like Python, so you can add another modules such as cloud-based speech recognition, speech synthesis engines, or large language models like ChatGPT with this system. Furthermore, it supports external control via socket connections, making it suitable for use as the input/output frontend for existing dialogue systems.
+    http://www.apache.org/licenses/LICENSE-2.0
 
-## Running Environments
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
 
-Windows / macOS / Linux / WSL
+### 元の MMDAgent-EX からの変更
 
-## How to use
+もとにしたのは、MMDAgent-EX の 6c0e54e（fix: remove unused AGL framework from macOS link options (#27)）です。それまでの履歴は、元のリポジトリのものをそのまま残しています。
 
-[The official site](https://mmdagent-ex.dev/) contains tutorials, references and other docs.
-
-## CG Avatars
-
-Along with MMDAgent-EX, we are building fully tailored CG Avatars for academic research and use cases.  Some of them can be available on GitHub:
-
-- [CG Avatar "Gene"](https://github.com/mmdagent-ex/gene)
-- [CG Avatar "Uka"](https://github.com/mmdagent-ex/uka)
-
-## Ways to contribute
-
-We welcome contributions from researchers, developers, and enthusiasts!
-
-- 🐞 Report bugs or unexpected behavior
-- 💡 Suggest features
-- 🛠 Pick up a defined task
-- 📊 Share experiment results
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for details on how to get started.
+| ファイル | 変更 |
+|---|---|
+| `Release/AppData/Julius/jconf_phone.txt` | 48kHz の音声を受け取るための `-48` を足した（ファイルの中にも、改変したことを書いている） |
+| `README.md` | この文書に書き換えた。元の README の Citation 以降は、下にそのまま残している。元の README の全体は [MMDAgent-EX のリポジトリ](https://github.com/mmdagent-ex/MMDAgent-EX) を、日本語版は `README.ja.md`（変更していない）を見てください |
 
 ---
 
-## Research & Use Cases
+## 元の MMDAgent-EX の README より
 
-If you’re using MMDAgent-EX in your work (e.g., research, demos, projects):
-
-- Let us know in **Issues → Use case thread**
-- We’re happy to list your project here
-
-Example usage:
-
-- [ISHIGURO Moonshot Project](https://avatar-ss.org/en/index.html)
-- [JST CREST uDialogue project](http://www.udialogue.org/)
+以下は、元の MMDAgent-EX の README の Citation 以降を、そのまま載せたものです。同梱しているライブラリのライセンスと、利用のガイドライン（ELSI Guidelines）も含まれます。
 
 ## Citation
 

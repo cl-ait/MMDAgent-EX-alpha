@@ -12,6 +12,8 @@
 -rejectshort 700
 -rejectlong  4000
 -nostrip
+# Modified for remdis-alpha (https://github.com/cl-ait/remdis-alpha): the -48 option below was added.
+# Original file from MMDAgent-EX (https://github.com/mmdagent-ex/MMDAgent-EX), Copyright 2022-2023 Nagoya Institute of Technology, Apache License 2.0.
 # Accept 48kHz audio from Remdis tts: play it at 48kHz, downsample to 16kHz for lip-sync recognition.
 # Remove this line when the tts sends 16kHz audio (e.g. Remdis tts.py), or it plays 3x fast.
 -48
