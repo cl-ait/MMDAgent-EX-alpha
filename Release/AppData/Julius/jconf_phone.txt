@@ -12,3 +12,6 @@
 -rejectshort 700
 -rejectlong  4000
 -nostrip
+# Accept 48kHz audio from Remdis tts: play it at 48kHz, downsample to 16kHz for lip-sync recognition.
+# Remove this line when the tts sends 16kHz audio (e.g. Remdis tts.py), or it plays 3x fast.
+-48
